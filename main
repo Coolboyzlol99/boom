@@ -1,0 +1,255 @@
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+
+local AimSettings = {
+    Enabled = false,
+    TargetLock = false,
+    WallCheck = true,
+    FOV = 70,
+    Smoothness = 0.18,
+    KeyCode = Enum.KeyCode.Q,
+}
+
+local lockedTarget = nil
+
+local function createButton(name, text, position, parent)
+    local button = Instance.new("TextButton")
+    button.Name = name
+    button.Size = UDim2.new(0, 220, 0, 28)
+    button.Position = position
+    button.BackgroundColor3 = Color3.fromRGB(50, 50, 60)
+    button.BorderSizePixel = 0
+    button.TextColor3 = Color3.fromRGB(255, 255, 255)
+    button.Font = Enum.Font.SourceSans
+    button.TextSize = 16
+    button.Text = text
+    button.Parent = parent
+    return button
+end
+
+local function createLabel(name, text, position, parent)
+    local label = Instance.new("TextLabel")
+    label.Name = name
+    label.Size = UDim2.new(0, 220, 0, 24)
+    label.Position = position
+    label.BackgroundTransparency = 1
+    label.TextColor3 = Color3.fromRGB(220, 220, 220)
+    label.Font = Enum.Font.SourceSans
+    label.TextSize = 14
+    label.Text = text
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Parent = parent
+    return label
+end
+
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "AimAssistUI"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+local mainFrame = Instance.new("Frame")
+mainFrame.Name = "Main"
+mainFrame.Size = UDim2.new(0, 240, 0, 320)
+mainFrame.Position = UDim2.new(0, 10, 0, 70)
+mainFrame.BackgroundColor3 = Color3.fromRGB(25, 25, 30)
+mainFrame.BorderSizePixel = 0
+mainFrame.Parent = ScreenGui
+
+local uiCorner = Instance.new("UICorner")
+uiCorner.CornerRadius = UDim.new(0, 12)
+uiCorner.Parent = mainFrame
+
+local title = Instance.new("TextLabel")
+title.Name = "Title"
+title.Size = UDim2.new(1, -20, 0, 30)
+title.Position = UDim2.new(0, 10, 0, 10)
+title.BackgroundTransparency = 1
+title.TextColor3 = Color3.fromRGB(255, 255, 255)
+title.Font = Enum.Font.SourceSansBold
+title.TextSize = 18
+title.Text = "Aim Assist"
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Parent = mainFrame
+
+local statusLabel = createLabel("StatusLabel", "Status: Disabled", UDim2.new(0, 10, 0, 44), mainFrame)
+
+local aimToggleButton = createButton("AimToggle", "Aim: OFF", UDim2.new(0, 10, 0, 74), mainFrame)
+local lockToggleButton = createButton("LockToggle", "Target Lock: OFF", UDim2.new(0, 10, 0, 108), mainFrame)
+local wallToggleButton = createButton("WallToggle", "Wallcheck: ON", UDim2.new(0, 10, 0, 142), mainFrame)
+local keybindButton = createButton("KeybindButton", "Aim key: Q", UDim2.new(0, 10, 0, 176), mainFrame)
+
+local fovLabel = createLabel("FovLabel", "FOV: 70", UDim2.new(0, 10, 0, 212), mainFrame)
+local fovMinus = createButton("FovMinus", "- FOV", UDim2.new(0, 10, 0, 240), mainFrame)
+local fovPlus = createButton("FovPlus", "+ FOV", UDim2.new(0, 130, 0, 240), mainFrame)
+
+local smoothLabel = createLabel("SmoothLabel", "Smoothness: 0.18", UDim2.new(0, 10, 0, 278), mainFrame)
+local smoothMinus = createButton("SmoothMinus", "- Smooth", UDim2.new(0, 10, 0, 306), mainFrame)
+local smoothPlus = createButton("SmoothPlus", "+ Smooth", UDim2.new(0, 130, 0, 306), mainFrame)
+
+local openButton = Instance.new("TextButton")
+openButton.Name = "OpenButton"
+openButton.Size = UDim2.new(0, 120, 0, 30)
+openButton.Position = UDim2.new(0, 10, 0, 10)
+openButton.BackgroundColor3 = Color3.fromRGB(50, 50, 60)
+openButton.BorderSizePixel = 0
+openButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+openButton.Font = Enum.Font.SourceSans
+openButton.TextSize = 16
+openButton.Text = "Toggle UI"
+openButton.Parent = ScreenGui
+
+local function updateUi()
+    aimToggleButton.Text = "Aim: " .. (AimSettings.Enabled and "ON" or "OFF")
+    lockToggleButton.Text = "Target Lock: " .. (AimSettings.TargetLock and "ON" or "OFF")
+    wallToggleButton.Text = "Wallcheck: " .. (AimSettings.WallCheck and "ON" or "OFF")
+    keybindButton.Text = "Aim key: " .. AimSettings.KeyCode.Name
+    fovLabel.Text = "FOV: " .. tostring(AimSettings.FOV)
+    smoothLabel.Text = string.format("Smoothness: %.2f", AimSettings.Smoothness)
+    statusLabel.Text = "Status: " .. (AimSettings.Enabled or AimSettings.TargetLock and "Active" or "Disabled")
+end
+
+local function isVisible(targetPosition)
+    local origin = Camera.CFrame.Position
+    local direction = (targetPosition - origin).Unit * (targetPosition - origin).Magnitude
+    local rayParams = RaycastParams.new()
+    rayParams.FilterDescendantsInstances = {LocalPlayer.Character}
+    rayParams.FilterType = Enum.RaycastFilterType.Blacklist
+    rayParams.IgnoreWater = true
+    local raycastResult = workspace:Raycast(origin, direction, rayParams)
+    return not raycastResult or raycastResult.Instance:IsDescendantOf(LocalPlayer.Character) or raycastResult.Instance:IsDescendantOf(workspace.CurrentCamera)
+end
+
+local function getNearestTarget()
+    local bestTarget = nil
+    local bestDistance = AimSettings.FOV
+    local mousePosition = Vector2.new(UserInputService:GetMouseLocation().X, UserInputService:GetMouseLocation().Y)
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and player.Character and player.Character:FindFirstChild("Head") and player.Character:FindFirstChild("Humanoid") and player.Character.Humanoid.Health > 0 then
+            local head = player.Character.Head
+            local screenPoint, onScreen = Camera:WorldToViewportPoint(head.Position)
+            if onScreen then
+                local screenPos = Vector2.new(screenPoint.X, screenPoint.Y)
+                local distance = (screenPos - mousePosition).Magnitude
+                if distance <= AimSettings.FOV and distance < bestDistance then
+                    if AimSettings.WallCheck == false or isVisible(head.Position) then
+                        bestDistance = distance
+                        bestTarget = head
+                    end
+                end
+            end
+        end
+    end
+    return bestTarget
+end
+
+local function isTargetValid(target)
+    if not target or not target.Parent then return false end
+    local character = target.Parent
+    local humanoid = character:FindFirstChild("Humanoid")
+    return humanoid and humanoid.Health > 0
+end
+
+local function setAimKey(keyCode)
+    AimSettings.KeyCode = keyCode
+    keybindButton.Text = "Aim key: " .. keyCode.Name
+end
+
+openButton.MouseButton1Click:Connect(function()
+    mainFrame.Visible = not mainFrame.Visible
+end)
+
+aimToggleButton.MouseButton1Click:Connect(function()
+    AimSettings.Enabled = not AimSettings.Enabled
+    updateUi()
+end)
+
+lockToggleButton.MouseButton1Click:Connect(function()
+    AimSettings.TargetLock = not AimSettings.TargetLock
+    if AimSettings.TargetLock then
+        lockedTarget = getNearestTarget()
+    else
+        lockedTarget = nil
+    end
+    updateUi()
+end)
+
+wallToggleButton.MouseButton1Click:Connect(function()
+    AimSettings.WallCheck = not AimSettings.WallCheck
+    updateUi()
+end)
+
+fovMinus.MouseButton1Click:Connect(function()
+    AimSettings.FOV = math.clamp(AimSettings.FOV - 5, 20, 180)
+    updateUi()
+end)
+
+fovPlus.MouseButton1Click:Connect(function()
+    AimSettings.FOV = math.clamp(AimSettings.FOV + 5, 20, 180)
+    updateUi()
+end)
+
+smoothMinus.MouseButton1Click:Connect(function()
+    AimSettings.Smoothness = math.clamp(AimSettings.Smoothness - 0.02, 0.01, 1)
+    updateUi()
+end)
+
+smoothPlus.MouseButton1Click:Connect(function()
+    AimSettings.Smoothness = math.clamp(AimSettings.Smoothness + 0.02, 0.01, 1)
+    updateUi()
+end)
+
+local waitingForKey = false
+keybindButton.MouseButton1Click:Connect(function()
+    waitingForKey = true
+    keybindButton.Text = "Press a key..."
+end)
+
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if waitingForKey and input.UserInputType == Enum.UserInputType.Keyboard then
+        setAimKey(input.KeyCode)
+        waitingForKey = false
+        updateUi()
+        return
+    end
+
+    if input.KeyCode == AimSettings.KeyCode and not gameProcessed then
+        AimSettings.Enabled = not AimSettings.Enabled
+        updateUi()
+    end
+end)
+
+RunService.RenderStepped:Connect(function(deltaTime)
+    if AimSettings.Enabled then
+        local target = getNearestTarget()
+        if target then
+            Camera.CameraType = Enum.CameraType.Scriptable
+            local targetPosition = target.Position
+            local desiredCFrame = CFrame.new(Camera.CFrame.Position, targetPosition)
+            Camera.CFrame = Camera.CFrame:Lerp(desiredCFrame, math.min(AimSettings.Smoothness, 1))
+        else
+            Camera.CameraType = Enum.CameraType.Custom
+        end
+    elseif AimSettings.TargetLock then
+        if isTargetValid(lockedTarget) then
+            Camera.CameraType = Enum.CameraType.Scriptable
+            local targetPosition = lockedTarget.Position
+            local desiredCFrame = CFrame.new(Camera.CFrame.Position, targetPosition)
+            Camera.CFrame = Camera.CFrame:Lerp(desiredCFrame, math.min(AimSettings.Smoothness, 1))
+        else
+            lockedTarget = nil
+            AimSettings.TargetLock = false
+            updateUi()
+            Camera.CameraType = Enum.CameraType.Custom
+        end
+    else
+        if Camera.CameraType == Enum.CameraType.Scriptable then
+            Camera.CameraType = Enum.CameraType.Custom
+        end
+    end
+end)
+
+updateUi()
