@@ -109,7 +109,7 @@ local function updateUi()
     keybindButton.Text = "Aim key: " .. AimSettings.KeyCode.Name
     fovLabel.Text = "FOV: " .. tostring(AimSettings.FOV)
     smoothLabel.Text = string.format("Smoothness: %.2f", AimSettings.Smoothness)
-    statusLabel.Text = "Status: " .. (AimSettings.Enabled or AimSettings.TargetLock and "Active" or "Disabled")
+    statusLabel.Text = "Status: " .. ((AimSettings.Enabled or AimSettings.TargetLock) and "Active" or "Disabled")
 end
 
 local function isVisible(targetPosition)
@@ -121,6 +121,28 @@ local function isVisible(targetPosition)
     rayParams.IgnoreWater = true
     local raycastResult = workspace:Raycast(origin, direction, rayParams)
     return not raycastResult or raycastResult.Instance:IsDescendantOf(LocalPlayer.Character) or raycastResult.Instance:IsDescendantOf(workspace.CurrentCamera)
+end
+
+local function setAimCamera(target, deltaTime)
+    if not target then
+        return false
+    end
+
+    if Camera.CameraType ~= Enum.CameraType.Scriptable then
+        Camera.CameraType = Enum.CameraType.Scriptable
+    end
+
+    local targetPosition = target.Position
+    local desiredCFrame = CFrame.new(Camera.CFrame.Position, targetPosition)
+    local speed = math.clamp(AimSettings.Smoothness * math.clamp(deltaTime * 60, 0, 1), 0, 1)
+    Camera.CFrame = Camera.CFrame:Lerp(desiredCFrame, speed)
+    return true
+end
+
+local function restoreCamera()
+    if Camera.CameraType == Enum.CameraType.Scriptable then
+        Camera.CameraType = Enum.CameraType.Custom
+    end
 end
 
 local function getNearestTarget()
@@ -171,6 +193,10 @@ lockToggleButton.MouseButton1Click:Connect(function()
     AimSettings.TargetLock = not AimSettings.TargetLock
     if AimSettings.TargetLock then
         lockedTarget = getNearestTarget()
+        if not isTargetValid(lockedTarget) then
+            lockedTarget = nil
+            AimSettings.TargetLock = false
+        end
     else
         lockedTarget = nil
     end
@@ -223,33 +249,26 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 end)
 
 RunService.RenderStepped:Connect(function(deltaTime)
+    if AimSettings.TargetLock then
+        if isTargetValid(lockedTarget) then
+            setAimCamera(lockedTarget, deltaTime)
+            return
+        end
+
+        lockedTarget = nil
+        AimSettings.TargetLock = false
+        updateUi()
+    end
+
     if AimSettings.Enabled then
         local target = getNearestTarget()
         if target then
-            Camera.CameraType = Enum.CameraType.Scriptable
-            local targetPosition = target.Position
-            local desiredCFrame = CFrame.new(Camera.CFrame.Position, targetPosition)
-            Camera.CFrame = Camera.CFrame:Lerp(desiredCFrame, math.min(AimSettings.Smoothness, 1))
-        else
-            Camera.CameraType = Enum.CameraType.Custom
-        end
-    elseif AimSettings.TargetLock then
-        if isTargetValid(lockedTarget) then
-            Camera.CameraType = Enum.CameraType.Scriptable
-            local targetPosition = lockedTarget.Position
-            local desiredCFrame = CFrame.new(Camera.CFrame.Position, targetPosition)
-            Camera.CFrame = Camera.CFrame:Lerp(desiredCFrame, math.min(AimSettings.Smoothness, 1))
-        else
-            lockedTarget = nil
-            AimSettings.TargetLock = false
-            updateUi()
-            Camera.CameraType = Enum.CameraType.Custom
-        end
-    else
-        if Camera.CameraType == Enum.CameraType.Scriptable then
-            Camera.CameraType = Enum.CameraType.Custom
+            setAimCamera(target, deltaTime)
+            return
         end
     end
+
+    restoreCamera()
 end)
 
 updateUi()
